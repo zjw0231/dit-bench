@@ -12,8 +12,8 @@ if ! command -v git >/dev/null 2>&1; then
   fi
 fi
 
-rm -rf "$WORKDIR"
-mkdir -p "$(dirname "$WORKDIR")"
-git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$WORKDIR"
-cd "$WORKDIR"
+TMPDIR="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR"' EXIT INT TERM
+git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$TMPDIR/repo"
+cd "$TMPDIR/repo"
 exec sh ./github_upload_remote.sh
