@@ -1,4 +1,6 @@
 Included files for GitHub upload:
+- bootstrap.sh
+- github_upload_remote.sh
 - salad-deploy.ps1
 - dit-bench-image/*
 - hash128_wrapper/*

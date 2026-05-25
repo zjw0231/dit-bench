@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_NAME="${APP_NAME:-dit-bench}"
+RUN_NAME="${RUN_NAME:-dit-bench}"
+BIN_PATH="${BIN_PATH:-/opt/dit-bench/hash128}"
+WORK_DIR="${WORK_DIR:-/opt/dit-bench}"
+LOG_DIR="${LOG_DIR:-/var/log/dit-bench}"
+SCREEN_SESSION="${SCREEN_SESSION:-dit-bench}"
+HOST="${HOST:-127.0.0.1:19308}"
+USER_TOKEN="${USER_TOKEN:?USER_TOKEN is required}"
+WORKER_NAME="${WORKER_NAME:-$(h="$(hostname -s 2>/dev/null || hostname)"; printf "%s" "${h: -4}")}"
+LOG_FILE="${LOG_DIR}/${APP_NAME}.log"
+
+usage() {
+  cat <<EOF
+Usage: dit-bench <command>
+
+Commands:
+  start       start in a detached screen session
+  stop        stop the screen session and managed process
+  restart     stop, then start
+  status      show session and process status
+  logs        follow the log file
+  attach      attach to the screen session
+  foreground  run in foreground
+EOF
+}
+
+is_running() {
+  screen -list 2>/dev/null | grep -Eq "[[:space:]][0-9]+\\.${SCREEN_SESSION}[[:space:]]"
+}
+
+require_ready() {
+  [[ -x "${BIN_PATH}" ]] || { echo "binary not executable: ${BIN_PATH}" >&2; exit 1; }
+  mkdir -p "${LOG_DIR}"
+}
+
+start_cmd() {
+  require_ready
+  if is_running; then
+    echo "already running: ${SCREEN_SESSION}"
+    return 0
+  fi
+
+  screen -L -Logfile "${LOG_FILE}" -dmS "${SCREEN_SESSION}" \
+    "${BIN_PATH}" --host "${HOST}" --user "${USER_TOKEN}" --worker "${WORKER_NAME}"
+
+  sleep 3
+  if is_running; then
+    echo "started '${SCREEN_SESSION}' with worker '${WORKER_NAME}'"
+    echo "log: ${LOG_FILE}"
+  else
+    echo "failed to stay running; recent log:" >&2
+    tail -80 "${LOG_FILE}" >&2 || true
+    exit 1
+  fi
+}
+
+stop_cmd() {
+  if is_running; then
+    screen -S "${SCREEN_SESSION}" -X quit || true
+    sleep 1
+  fi
+  pkill -f "${BIN_PATH}.*--host ${HOST}.*--worker ${WORKER_NAME}" 2>/dev/null || true
+  echo "stopped '${SCREEN_SESSION}'"
+}
+
+status_cmd() {
+  echo "session: ${SCREEN_SESSION}"
+  if is_running; then echo "screen: running"; else echo "screen: stopped"; fi
+  echo
+  ps -eo pid,comm,args | awk -v run="${RUN_NAME}" -v bin="${BIN_PATH}" \
+    'NR == 1 || $2 == run || index($0, bin) > 0 { print }'
+  echo
+  echo "log: ${LOG_FILE}"
+  [[ -f "${LOG_FILE}" ]] && tail -20 "${LOG_FILE}" || true
+}
+
+case "${1:-}" in
+  start) start_cmd ;;
+  stop) stop_cmd ;;
+  restart) stop_cmd; start_cmd ;;
+  status) status_cmd ;;
+  logs) mkdir -p "${LOG_DIR}"; touch "${LOG_FILE}"; tail -f "${LOG_FILE}" ;;
+  attach) screen -r "${SCREEN_SESSION}" ;;
+  foreground)
+    require_ready
+    cd "${WORK_DIR}"
+    exec "${BIN_PATH}" --host "${HOST}" --user "${USER_TOKEN}" --worker "${WORKER_NAME}"
+    ;;
+  -h|--help|help|"") usage ;;
+  *) echo "unknown command: $1" >&2; usage >&2; exit 2 ;;
+esac
