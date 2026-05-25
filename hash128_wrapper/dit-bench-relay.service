@@ -1,0 +1,14 @@
+[Unit]
+Description=dit-bench plain TCP relay 0.0.0.0:19308 to 129.226.55.135:9000
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/socat -d -d TCP-LISTEN:19308,backlog=1024,fork,reuseaddr,keepalive,bind=0.0.0.0 TCP:129.226.55.135:9000
+Restart=always
+RestartSec=3
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

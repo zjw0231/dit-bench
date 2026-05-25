@@ -1,0 +1,16 @@
+[Unit]
+Description=dit-bench worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/dit-bench start
+ExecStop=/usr/local/bin/dit-bench stop
+ExecReload=/usr/local/bin/dit-bench restart
+TimeoutStartSec=60
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

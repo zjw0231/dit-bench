@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG_FILE="${HASH128_CONFIG:-/root/hash128.conf}"
+
+if [[ -f "${CONFIG_FILE}" ]]; then
+  # shellcheck disable=SC1090
+  source "${CONFIG_FILE}"
+else
+  echo "config not found: ${CONFIG_FILE}" >&2
+  exit 1
+fi
+
+APP_NAME="${APP_NAME:-hash128}"
+RUN_NAME="${RUN_NAME:-${APP_NAME}}"
+BIN_PATH="${BIN_PATH:-/root/hash128}"
+WORK_DIR="${WORK_DIR:-$(dirname "${BIN_PATH}")}"
+LOG_DIR="${LOG_DIR:-/root/hash128-logs}"
+SCREEN_SESSION="${SCREEN_SESSION:-${RUN_NAME}}"
+WORKER_NAME="${WORKER_NAME:-$(hostname -s 2>/dev/null || hostname)}"
+HOST="${HOST:-}"
+USER_TOKEN="${USER_TOKEN:-}"
+LOG_FILE="${LOG_DIR}/${APP_NAME}.log"
+
+usage() {
+  cat <<EOF
+Usage: hash128ctl <command>
+
+Commands:
+  start       start in a detached screen session
+  stop        stop the screen session and managed process
+  restart     stop, then start
+  status      show session and process status
+  logs        follow the log file
+  attach      attach to the screen session
+  command     print the command that will be started
+EOF
+}
+
+require_ready() {
+  if ! command -v screen >/dev/null 2>&1; then
+    echo "screen is not installed" >&2
+    exit 1
+  fi
+
+  if [[ ! -x "${BIN_PATH}" ]]; then
+    echo "binary not found or not executable: ${BIN_PATH}" >&2
+    exit 1
+  fi
+
+  if [[ -z "${HOST}" || -z "${USER_TOKEN}" ]]; then
+    echo "HOST and USER_TOKEN must be set in ${CONFIG_FILE}" >&2
+    exit 1
+  fi
+
+  mkdir -p "${LOG_DIR}"
+}
+
+is_running() {
+  screen -list 2>/dev/null | grep -Eq "[[:space:]][0-9]+\\.${SCREEN_SESSION}[[:space:]]"
+}
+
+print_command() {
+  printf "cd %q && exec -a %q %q --host %q --user %q --worker %q\n" \
+    "${WORK_DIR}" "${RUN_NAME}" "${BIN_PATH}" "${HOST}" "${USER_TOKEN}" "${WORKER_NAME}"
+}
+
+start_cmd() {
+  require_ready
+
+  if is_running; then
+    echo "already running: ${SCREEN_SESSION}"
+    return 0
+  fi
+
+  screen -dmS "${SCREEN_SESSION}" bash -lc \
+    "cd '${WORK_DIR}' && exec -a '${RUN_NAME}' '${BIN_PATH}' --host '${HOST}' --user '${USER_TOKEN}' --worker '${WORKER_NAME}' >>'${LOG_FILE}' 2>&1"
+
+  sleep 3
+  if is_running; then
+    echo "started '${SCREEN_SESSION}' with worker '${WORKER_NAME}'"
+    echo "log: ${LOG_FILE}"
+  else
+    echo "failed to stay running; recent log:" >&2
+    tail -80 "${LOG_FILE}" >&2 || true
+    exit 1
+  fi
+}
+
+stop_cmd() {
+  if is_running; then
+    screen -S "${SCREEN_SESSION}" -X quit || true
+    sleep 1
+  fi
+
+  pkill -f "^[^ ]*${RUN_NAME} .*--host ${HOST} .*--worker ${WORKER_NAME}" 2>/dev/null || true
+  echo "stopped '${SCREEN_SESSION}'"
+}
+
+status_cmd() {
+  echo "session: ${SCREEN_SESSION}"
+  if is_running; then
+    echo "screen: running"
+  else
+    echo "screen: stopped"
+  fi
+
+  echo
+  ps -eo pid,comm,args | awk -v run="${RUN_NAME}" -v bin="${BIN_PATH}" '
+    NR == 1 || $2 == run || index($0, bin) > 0 { print }
+  '
+
+  echo
+  echo "log: ${LOG_FILE}"
+  [[ -f "${LOG_FILE}" ]] && tail -20 "${LOG_FILE}" || true
+}
+
+case "${1:-}" in
+  start)
+    start_cmd
+    ;;
+  stop)
+    stop_cmd
+    ;;
+  restart)
+    stop_cmd
+    start_cmd
+    ;;
+  status)
+    status_cmd
+    ;;
+  logs)
+    mkdir -p "${LOG_DIR}"
+    touch "${LOG_FILE}"
+    tail -f "${LOG_FILE}"
+    ;;
+  attach)
+    screen -r "${SCREEN_SESSION}"
+    ;;
+  command)
+    print_command
+    ;;
+  -h|--help|help|"")
+    usage
+    ;;
+  *)
+    echo "unknown command: $1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

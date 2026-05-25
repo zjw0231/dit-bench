@@ -1,0 +1,12 @@
+Included files for GitHub upload:
+- salad-deploy.ps1
+- dit-bench-image/*
+- hash128_wrapper/*
+
+Excluded on purpose:
+- salad.txt
+- .env.pool_server
+- .env.pool_worker
+- any *.bak.* files
+- server backup directories
+- SSH keys / API secrets
